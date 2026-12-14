@@ -6,7 +6,8 @@ use clap::{ArgAction, Parser};
     version,
     about = "Download GitHub directories/files",
     help_template = "\
-{before-help}{name} {version}
+{before-help}\n{name} {version}\n
+
 {about-with-newline}
 {usage-heading}\n  {usage}
 
@@ -14,23 +15,19 @@ use clap::{ArgAction, Parser};
 "
 )]
 pub struct CommandArgs {
-    /// URLs for GitHub directories or files to download. You can pass a single URL or multiple comma-delimited URLs
     #[arg(
         value_delimiter = ',',
         action = ArgAction::Set,
         num_args = 1,
-        required = true,
+        required_unless_present = "set_token",
     )]
     pub urls: Vec<String>,
-
     #[arg()]
     pub path: Option<String>,
-
-    /// Download and zip directories
     #[arg(short, long = "zip")]
     pub zipped: bool,
-
-    /// Disable verbose logging
     #[arg(short, long)]
     pub quiet: bool,
+    #[arg(long, value_name = "TOKEN")]
+    pub set_token: Option<String>,
 }

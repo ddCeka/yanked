@@ -38,6 +38,25 @@ fn main() -> Result<(), Error> {
 
     yansi::whenever(Condition::cached((USE_COLOR)()));
 
+    if let Some(token) = &args.set_token {
+        match requests::save_token(token) {
+            Ok(path) => {
+                log::info!(
+                    "{} Saved GitHub token to {}",
+                    output::SPARKLES,
+                    path.display().to_string().green()
+                );
+                if args.urls.is_empty() {
+                    return Ok(());
+                }
+            }
+            Err(err) => {
+                log::error!("{}", err.to_string().red());
+                process::exit(1);
+            }
+        }
+    }
+
     let url_count = args.urls.len();
     for (i, url) in args.urls.iter().enumerate() {
         log::info!(

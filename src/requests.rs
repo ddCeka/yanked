@@ -4,8 +4,8 @@ use std::{
     env,
     error::Error,
     fs::{self, File},
-    io,
-    path::Path,
+    io::{self, Write},
+    path::{Path, PathBuf},
 };
 use ureq::{
     Agent,
@@ -37,6 +37,71 @@ pub struct ApiObject {
     object_type: String,
 }
 
+fn config_path() -> Option<PathBuf> {
+    if let Ok(xdg) = env::var("XDG_CONFIG_HOME")
+        && !xdg.is_empty()
+    {
+        return Some(PathBuf::from(xdg).join("yanked").join("config.toml"));
+    }
+    env::var("HOME").ok().filter(|h| !h.is_empty()).map(|home| {
+        PathBuf::from(home)
+            .join(".config")
+            .join("yanked")
+            .join("config.toml")
+    })
+}
+
+pub fn save_token(token: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let trimmed = token.trim();
+    if trimmed.is_empty() {
+        return Err("Token cannot be empty".into());
+    }
+
+    let path = config_path().ok_or("Could not determine config directory ($HOME not set)")?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    let mut file = File::create(&path)?;
+    writeln!(file, "github_token = \"{trimmed}\"")?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    }
+
+    Ok(path)
+}
+
+fn resolve_token() -> Option<String> {
+    if let Ok(token) = env::var("GITHUB_TOKEN")
+        && !token.trim().is_empty()
+    {
+        return Some(token.trim().to_string());
+    }
+
+    let path = config_path()?;
+    let content = fs::read_to_string(path).ok()?;
+
+    for line in content.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((key, val)) = line.split_once('=')
+            && key.trim() == "github_token"
+        {
+            let token = val.trim().trim_matches(['"', '\'']).trim();
+            if !token.is_empty() {
+                return Some(token.to_string());
+            }
+        }
+    }
+
+    None
+}
+
 pub fn fetch_data(data: &Directory) -> Result<(), Box<dyn Error>> {
     let url = if data.path.is_empty() {
         format!(
@@ -50,7 +115,8 @@ pub fn fetch_data(data: &Directory) -> Result<(), Box<dyn Error>> {
         )
     };
 
-    download(&url, &data.root, &data.clone_path)
+    let token = resolve_token();
+    download(&url, &data.root, &data.clone_path, token.as_deref())
 }
 
 fn create_agent() -> Agent {
@@ -65,11 +131,15 @@ fn create_agent() -> Agent {
         .new_agent()
 }
 
-fn build_request(url: &str, agent: &Agent) -> Result<ApiResponse, Box<dyn Error>> {
+fn build_request(
+    url: &str,
+    agent: &Agent,
+    token: Option<&str>,
+) -> Result<ApiResponse, Box<dyn Error>> {
     let mut req = agent.get(url).header("User-Agent", "yanked-cli");
 
-    if let Ok(token) = env::var("GITHUB_TOKEN") {
-        req = req.header("Authorization", format!("token {token}"));
+    if let Some(t) = token {
+        req = req.header("Authorization", format!("token {t}"));
     }
 
     let res = req.call()?.body_mut().read_to_string()?;
@@ -89,11 +159,12 @@ fn download(
     url: &str,
     project_root: &str,
     clone_path: &Option<String>,
+    token: Option<&str>,
 ) -> Result<(), Box<dyn Error>> {
     let agent = create_agent();
     let path = Path::new("./");
 
-    let response = build_request(url, &agent)?;
+    let response = build_request(url, &agent, token)?;
 
     match response {
         ApiResponse::Object(object) => match clone_path {
@@ -102,30 +173,30 @@ fn download(
                 if !path.exists() {
                     fs::create_dir_all(path)?;
                 }
-                write_file(&object, path, &agent)?;
+                write_file(&object, path, &agent, token)?;
             }
             None => {
-                write_file(&object, path, &agent)?;
+                write_file(&object, path, &agent, token)?;
             }
         },
 
         ApiResponse::Array(_) => match clone_path.as_deref() {
             Some(".") => {
-                get_dir(url, &agent, path)?;
+                get_dir(url, &agent, path, token)?;
             }
             Some(p) => {
                 let path = Path::new(p);
                 if !path.exists() {
                     fs::create_dir_all(path)?;
                 }
-                get_dir(url, &agent, path)?;
+                get_dir(url, &agent, path, token)?;
             }
             None => {
                 let next_path = path.join(project_root);
                 if !next_path.exists() {
                     fs::create_dir_all(&next_path)?;
                 }
-                get_dir(url, &agent, &next_path)?;
+                get_dir(url, &agent, &next_path, token)?;
             }
         },
 
@@ -135,12 +206,17 @@ fn download(
     Ok(())
 }
 
-fn get_dir(url: &str, agent: &Agent, path: &Path) -> Result<(), Box<dyn Error>> {
-    let resp = build_request(url, agent)?;
+fn get_dir(
+    url: &str,
+    agent: &Agent,
+    path: &Path,
+    token: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
+    let resp = build_request(url, agent, token)?;
 
     match resp {
         ApiResponse::Object(obj) => {
-            write_file(&obj, path, agent)?;
+            write_file(&obj, path, agent, token)?;
         }
 
         ApiResponse::Array(arr) => {
@@ -150,9 +226,9 @@ fn get_dir(url: &str, agent: &Agent, path: &Path) -> Result<(), Box<dyn Error>> 
                     if !next_path.exists() {
                         fs::create_dir_all(&next_path)?;
                     }
-                    get_dir(&obj.url, agent, &next_path)?;
+                    get_dir(&obj.url, agent, &next_path, token)?;
                 } else {
-                    write_file(&obj, path, agent)?;
+                    write_file(&obj, path, agent, token)?;
                 }
             }
         }
@@ -163,15 +239,20 @@ fn get_dir(url: &str, agent: &Agent, path: &Path) -> Result<(), Box<dyn Error>> 
     Ok(())
 }
 
-fn write_file(obj: &ApiObject, root_path: &Path, agent: &Agent) -> Result<(), Box<dyn Error>> {
+fn write_file(
+    obj: &ApiObject,
+    root_path: &Path,
+    agent: &Agent,
+    token: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
     match &obj.download_url {
         Some(download_url) => {
             let new_path = root_path.join(&obj.name);
 
             let mut req = agent.get(download_url);
 
-            if let Ok(token) = env::var("GITHUB_TOKEN") {
-                req = req.header("Authorization", format!("token {token}"));
+            if let Some(t) = token {
+                req = req.header("Authorization", format!("token {t}"));
             }
 
             let mut res = req.call()?;
