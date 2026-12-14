@@ -1,8 +1,9 @@
 [package]
 name = "yanked"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 authors = ["ddCeka"]
+license = "MIT"
 description = "A cli tool to download specific GitHub directories or files"
 
 [dependencies]
