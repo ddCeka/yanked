@@ -27,21 +27,22 @@ pkg install rust openssl pkg-config
 ## Usage
 
 ```text
-yanked 0.1.0
+yanked <version>
+
 Download GitHub directories/files
 
 Usage:
   yanked [OPTIONS] <URLS> [PATH]
 
 Arguments:
-  <URLS>  URLs for GitHub directories or files to download. You can pass a single URL or multiple comma-delimited URLs
-  [PATH]
+  <URLS>  GitHub URL(s), comma-delimited
+  [PATH]  Output directory path
 
 Options:
-  -z, --zip                Download and zip directories
+  -z, --zip                Zip downloaded directories or files
   -q, --quiet              Disable verbose logging
-      --set-token <TOKEN>  Save GitHub personal access token to ~/.config/yanked/config.toml
-  -h, --help               Print help
+      --set-token <TOKEN>  Save GitHub token to config.toml
+  -h, --help               Print help (see more with '--help')
   -V, --version            Print version
 ```
 
@@ -82,8 +83,8 @@ $ yanked https://github.com/ddCeka/yanked/tree/master/src
 ### Download a single file
 
 ```console
-$ yanked https://github.com/ddCeka/cuaca/blob/master/README.md
-[1/2] Cloning "https://github.com/ddCeka/cuaca/blob/master/README.md"...
+$ yanked https://github.com/ddCeka/yanked/blob/master/README.md
+[1/2] Cloning "https://github.com/ddCeka/yanked/blob/master/README.md"...
 [1/3] 🔍 Validating url...
 [2/3] 🚚 Downloading...
 + README.md
@@ -94,8 +95,8 @@ $ yanked https://github.com/ddCeka/cuaca/blob/master/README.md
 ### Download and zip
 
 ```console
-$ yanked --zip https://github.com/ddCeka/cuaca/blob/master/README.md
-[1/2] Cloning "https://github.com/ddCeka/cuaca/blob/master/README.md"...
+$ yanked --zip https://github.com/ddCeka/yanked/blob/master/README.md
+[1/2] Cloning "https://github.com/ddCeka/yanked/blob/master/README.md"...
 [1/5] 🔍 Validating url...
 [2/5] 🚚 Downloading...
 + README.md
