@@ -84,7 +84,7 @@ impl ZipArchiver {
 
     pub fn run(&self) -> zip::result::ZipResult<()> {
         let src_path = Path::new(&self.m_src_dir);
-        if !src_path.is_dir() {
+        if !src_path.exists() {
             return Err(ZipError::FileNotFound);
         }
 
@@ -100,10 +100,23 @@ impl ZipArchiver {
             .truncate(false)
             .open(path)?;
 
-        let mut entries = Vec::new();
-        Self::collect_entries(src_path, &mut entries)?;
-
-        self.zip_dir(&entries, &self.m_src_dir, file)?;
+        if src_path.is_file() {
+            let parent = src_path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .and_then(|p| p.to_str())
+                .unwrap_or(".");
+            let target = if parent == "." {
+                Path::new(".").join(src_path)
+            } else {
+                src_path.to_path_buf()
+            };
+            self.zip_dir(&[target], parent, file)?;
+        } else {
+            let mut entries = Vec::new();
+            Self::collect_entries(src_path, &mut entries)?;
+            self.zip_dir(&entries, &self.m_src_dir, file)?;
+        }
 
         log::info!("[+] Zip archived as {:?}.", self.m_dest_zip_fname);
 
