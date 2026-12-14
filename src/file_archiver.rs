@@ -1,19 +1,16 @@
 use std::{
     cell::Cell,
-    fs::File,
+    fs::{self, File},
     io::{Read, Seek, Write},
-    iter::Iterator,
-    path::Path,
+    path::{Path, PathBuf},
 };
-use zip::{result::ZipError, write::FileOptions};
-
-use walkdir::{DirEntry, WalkDir};
+use zip::{result::ZipError, write::SimpleFileOptions};
 
 #[derive(Debug)]
 pub struct ZipArchiver {
     m_src_dir: String,
     m_dest_zip_fname: String,
-    m_dst_zip_exists: Cell<bool>, // interior mutability
+    m_dst_zip_exists: Cell<bool>,
     m_compress_method: zip::CompressionMethod,
 }
 
@@ -28,9 +25,21 @@ impl ZipArchiver {
         }
     }
 
+    fn collect_entries(dir: &Path, entries: &mut Vec<PathBuf>) -> std::io::Result<()> {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            entries.push(path.clone());
+            if path.is_dir() {
+                Self::collect_entries(&path, entries)?;
+            }
+        }
+        Ok(())
+    }
+
     fn zip_dir<T>(
         &self,
-        dir_entries: &mut dyn Iterator<Item = DirEntry>,
+        dir_entries: &[PathBuf],
         prefix: &str,
         writer: T,
     ) -> zip::result::ZipResult<()>
@@ -38,26 +47,23 @@ impl ZipArchiver {
         T: Write + Seek + Read,
     {
         let mut zip = if self.m_dst_zip_exists.get() {
-            zip::ZipWriter::new_append(writer).unwrap()
+            zip::ZipWriter::new_append(writer)?
         } else {
             zip::ZipWriter::new(writer)
         };
 
-        let options = FileOptions::default()
+        let options = SimpleFileOptions::default()
             .compression_method(self.m_compress_method)
             .unix_permissions(0o755);
 
         let mut file_buf = Vec::new();
-        for curr_entry in dir_entries {
-            let entry_path = curr_entry.path();
+        for entry_path in dir_entries {
             let entry_name = entry_path
                 .strip_prefix(Path::new(prefix))
                 .unwrap()
                 .to_str()
                 .unwrap();
 
-            // Write file or directory explicitly
-            // Some unzip tools unzip files with directory paths correctly, some do not!
             if entry_path.is_file() {
                 log::info!("[+] Adding file {:?} as {:?}...", entry_path, entry_name);
                 zip.start_file(entry_name, options)?;
@@ -67,24 +73,22 @@ impl ZipArchiver {
                 zip.write_all(&file_buf)?;
                 file_buf.clear();
             } else if !entry_name.is_empty() {
-                // Only if not root! Avoids path spec / warning
-                // and mapname conversion failed error on unzip
                 log::info!("[+] Adding dir {:?} as {:?}...", entry_path, entry_name);
                 zip.add_directory(entry_name, options)?;
             }
         }
 
         zip.finish()?;
-        Result::Ok(())
+        Ok(())
     }
 
     pub fn run(&self) -> zip::result::ZipResult<()> {
-        if !Path::new(&self.m_src_dir).is_dir() {
+        let src_path = Path::new(&self.m_src_dir);
+        if !src_path.is_dir() {
             return Err(ZipError::FileNotFound);
         }
 
         let path = Path::new(&self.m_dest_zip_fname);
-
         if path.exists() {
             self.m_dst_zip_exists.set(true);
         }
@@ -96,13 +100,10 @@ impl ZipArchiver {
             .truncate(false)
             .open(path)?;
 
-        let dir_content = WalkDir::new(&self.m_src_dir).into_iter();
+        let mut entries = Vec::new();
+        Self::collect_entries(src_path, &mut entries)?;
 
-        self.zip_dir(
-            &mut dir_content.filter_map(Result::ok),
-            &self.m_src_dir,
-            file,
-        )?;
+        self.zip_dir(&entries, &self.m_src_dir, file)?;
 
         log::info!("[+] Zip archived as {:?}.", self.m_dest_zip_fname);
 

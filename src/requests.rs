@@ -1,14 +1,21 @@
 use crate::parser::Directory;
-use async_recursion::async_recursion;
-use reqwest::Client;
-use serde::{Deserialize, Serialize};
-use std::{env, error::Error, path::Path};
-use tokio::io::AsyncWriteExt;
+use serde::Deserialize;
+use std::{
+    env,
+    error::Error,
+    fs::{self, File},
+    io,
+    path::Path,
+};
+use ureq::{
+    Agent,
+    tls::{TlsConfig, TlsProvider},
+};
 use yansi::Paint;
 
 pub type ApiData = Vec<ApiObject>;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum ApiResponse {
     Object(ApiObject),
@@ -16,32 +23,21 @@ enum ApiResponse {
     Message(ApiMessage),
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Deserialize, Debug)]
 pub struct ApiMessage {
     message: String,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Deserialize, Debug)]
 pub struct ApiObject {
     name: String,
-    path: String,
     url: String,
     download_url: Option<String>,
     #[serde(rename = "type")]
-    object_type: String, // dir or file
-    #[serde(rename = "_links")]
-    links: Links,
+    object_type: String,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
-pub struct Links {
-    #[serde(rename = "self")]
-    links_self: String,
-    git: String,
-    html: String,
-}
-
-pub async fn fetch_data(data: &Directory) -> Result<(), Box<dyn Error>> {
+pub fn fetch_data(data: &Directory) -> Result<(), Box<dyn Error>> {
     let url = if data.path.is_empty() {
         format!(
             "https://api.github.com/repos/{}/{}/contents/",
@@ -54,19 +50,29 @@ pub async fn fetch_data(data: &Directory) -> Result<(), Box<dyn Error>> {
         )
     };
 
-    download(&url, &data.root, &data.clone_path).await?;
-
-    Ok(())
+    download(&url, &data.root, &data.clone_path)
 }
 
-async fn build_request(url: &str, client: &Client) -> Result<ApiResponse, Box<dyn Error>> {
-    let mut req = client.get(url).header("User-Agent", "request");
+fn create_agent() -> Agent {
+    Agent::config_builder()
+        .tls_config(
+            TlsConfig::builder()
+                .provider(TlsProvider::NativeTls)
+                .build(),
+        )
+        .http_status_as_error(false)
+        .build()
+        .new_agent()
+}
+
+fn build_request(url: &str, agent: &Agent) -> Result<ApiResponse, Box<dyn Error>> {
+    let mut req = agent.get(url).header("User-Agent", "yanked-cli");
 
     if let Ok(token) = env::var("GITHUB_TOKEN") {
-        req = req.header("Authorization", format!("token {}", token));
+        req = req.header("Authorization", format!("token {token}"));
     }
 
-    let res: String = req.send().await?.text().await?;
+    let res = req.call()?.body_mut().read_to_string()?;
 
     match serde_json::from_str(&res) {
         Ok(val) => {
@@ -79,62 +85,49 @@ async fn build_request(url: &str, client: &Client) -> Result<ApiResponse, Box<dy
     }
 }
 
-async fn download(
+fn download(
     url: &str,
     project_root: &str,
     clone_path: &Option<String>,
 ) -> Result<(), Box<dyn Error>> {
-    let client = Client::new();
+    let agent = create_agent();
     let path = Path::new("./");
 
-    let response = build_request(url, &client).await?;
+    let response = build_request(url, &agent)?;
 
     match response {
-        ApiResponse::Object(object) => {
-            // single object is always a file
-            match clone_path {
-                Some(p) => {
-                    let path = Path::new(p);
-
-                    if !path.exists() {
-                        tokio::fs::create_dir(path).await?;
-                    }
-
-                    write_file(object, path, &client).await?;
+        ApiResponse::Object(object) => match clone_path {
+            Some(p) => {
+                let path = Path::new(p);
+                if !path.exists() {
+                    fs::create_dir_all(path)?;
                 }
-                None => {
-                    write_file(object, path, &client).await?;
-                }
+                write_file(&object, path, &agent)?;
             }
-        }
-
-        // Check if given URL is directory and create root directory based on that
-        // This solves creating unneccessary directory problem even if there was only one file
-        ApiResponse::Array(_) => {
-            match clone_path.as_deref() {
-                Some(".") => {
-                    get_dir(url, &client, path).await?;
-                }
-                Some(p) => {
-                    let path = Path::new(p);
-
-                    if !path.exists() {
-                        tokio::fs::create_dir(path).await?;
-                    }
-
-                    get_dir(url, &client, path).await?;
-                }
-                None => {
-                    let next_path = path.join(project_root); // creates root dir
-                    if !next_path.exists() {
-                        tokio::fs::create_dir(&next_path).await?;
-                    }
-
-                    // recursive directory download starts here
-                    get_dir(url, &client, &next_path).await?;
-                }
+            None => {
+                write_file(&object, path, &agent)?;
             }
-        }
+        },
+
+        ApiResponse::Array(_) => match clone_path.as_deref() {
+            Some(".") => {
+                get_dir(url, &agent, path)?;
+            }
+            Some(p) => {
+                let path = Path::new(p);
+                if !path.exists() {
+                    fs::create_dir_all(path)?;
+                }
+                get_dir(url, &agent, path)?;
+            }
+            None => {
+                let next_path = path.join(project_root);
+                if !next_path.exists() {
+                    fs::create_dir_all(&next_path)?;
+                }
+                get_dir(url, &agent, &next_path)?;
+            }
+        },
 
         ApiResponse::Message(_) => (),
     }
@@ -142,25 +135,24 @@ async fn download(
     Ok(())
 }
 
-#[async_recursion]
-async fn get_dir(url: &str, client: &Client, path: &Path) -> Result<(), Box<dyn Error>> {
-    let resp = build_request(url, client).await?;
+fn get_dir(url: &str, agent: &Agent, path: &Path) -> Result<(), Box<dyn Error>> {
+    let resp = build_request(url, agent)?;
 
     match resp {
         ApiResponse::Object(obj) => {
-            write_file(obj, path, client).await?;
+            write_file(&obj, path, agent)?;
         }
 
         ApiResponse::Array(arr) => {
             for obj in arr {
                 if obj.object_type == "dir" {
-                    let next_path = path.join(obj.name);
+                    let next_path = path.join(&obj.name);
                     if !next_path.exists() {
-                        tokio::fs::create_dir(&next_path).await?;
+                        fs::create_dir_all(&next_path)?;
                     }
-                    get_dir(&obj.url, client, &next_path).await?;
+                    get_dir(&obj.url, agent, &next_path)?;
                 } else {
-                    write_file(obj, path, client).await?;
+                    write_file(&obj, path, agent)?;
                 }
             }
         }
@@ -171,27 +163,27 @@ async fn get_dir(url: &str, client: &Client, path: &Path) -> Result<(), Box<dyn 
     Ok(())
 }
 
-async fn write_file(
-    obj: ApiObject,
-    root_path: &Path,
-    client: &Client,
-) -> Result<(), Box<dyn Error>> {
+fn write_file(obj: &ApiObject, root_path: &Path, agent: &Agent) -> Result<(), Box<dyn Error>> {
     match &obj.download_url {
         Some(download_url) => {
             let new_path = root_path.join(&obj.name);
 
-            let mut req = client.get(download_url);
+            let mut req = agent.get(download_url);
 
             if let Ok(token) = env::var("GITHUB_TOKEN") {
                 req = req.header("Authorization", format!("token {token}"));
             }
 
-            let mut res = req.send().await?.error_for_status()?;
-
-            let mut outfile = tokio::fs::File::create(&new_path).await?;
-            while let Some(chunk) = res.chunk().await? {
-                outfile.write_all(&chunk).await?;
+            let mut res = req.call()?;
+            if !res.status().is_success() {
+                return Err(
+                    format!("Failed to download {}: HTTP {}", obj.name, res.status()).into(),
+                );
             }
+
+            let mut reader = res.body_mut().as_reader();
+            let mut outfile = File::create(&new_path)?;
+            io::copy(&mut reader, &mut outfile)?;
 
             log::info!("{}", format!("+ {}", obj.name).green());
 

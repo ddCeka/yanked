@@ -1,5 +1,4 @@
 use std::error::Error;
-use url::Url;
 
 #[derive(Debug)]
 pub struct Directory {
@@ -12,17 +11,27 @@ pub struct Directory {
 }
 
 pub fn parse_url(url: &str) -> Result<String, Box<dyn Error>> {
-    let parsed_url = match Url::parse(url) {
-        Ok(url) => url,
-        Err(err) => return Err(format!("Invalid URL: {}", err).into()),
-    };
+    let trimmed = url.trim();
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .ok_or_else(|| format!("Invalid URL: missing http/https scheme in '{trimmed}'"))?;
 
-    Ok(parsed_url.path().to_string())
+    let (host, rest) = without_scheme
+        .split_once('/')
+        .ok_or_else(|| format!("Invalid URL: missing path in '{trimmed}'"))?;
+
+    if host.is_empty() {
+        return Err(format!("Invalid URL: empty host in '{trimmed}'").into());
+    }
+
+    let clean_path = rest.split(['?', '#']).next().unwrap_or("");
+    Ok(format!("/{clean_path}"))
 }
 
 pub fn parse_path(path: &str, clone_path: Option<String>) -> Result<Directory, Box<dyn Error>> {
     let mut patterns: Vec<&str> = path.split('/').collect();
-    if patterns.last().unwrap() == &"" {
+    if patterns.last() == Some(&"") {
         patterns.pop();
     }
 
@@ -33,22 +42,18 @@ pub fn parse_path(path: &str, clone_path: Option<String>) -> Result<Directory, B
     let data = Directory {
         username: patterns[1].to_string(),
         repository: patterns[2].to_string(),
-        branch: if patterns.get(4).is_none() {
-            "".to_string()
-        } else {
-            patterns[4].to_string()
-        },
-        root: if patterns.last().is_none() {
-            patterns[2].to_string()
-        } else {
-            (*patterns.last().unwrap()).to_string()
-        },
+        branch: patterns
+            .get(4)
+            .map_or_else(String::new, |b| (*b).to_string()),
+        root: patterns
+            .last()
+            .map_or_else(|| patterns[2].to_string(), |r| (*r).to_string()),
         path: if patterns.get(5).is_none() {
-            "".to_string()
+            String::new()
         } else {
             patterns[5..]
                 .iter()
-                .map(|i| format!("/{}", i))
+                .map(|i| format!("/{i}"))
                 .collect::<String>()
         },
         clone_path,

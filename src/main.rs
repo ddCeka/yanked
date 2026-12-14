@@ -1,4 +1,4 @@
-#![warn(clippy::all)]
+use clap::Parser;
 use std::io::Error;
 use std::process;
 use yansi::{Condition, Paint};
@@ -12,10 +12,8 @@ pub mod requests;
 
 use crate::args::CommandArgs;
 use crate::file_archiver::ZipArchiver;
-use clap::Parser;
 
-#[tokio::main]
-async fn main() -> Result<(), Error> {
+fn main() -> Result<(), Error> {
     let args = CommandArgs::parse();
 
     env_logger::Builder::from_default_env()
@@ -34,7 +32,7 @@ async fn main() -> Result<(), Error> {
         if std::env::var_os("FORCE_COLOR").is_some() {
             true
         } else {
-            !std::env::var_os("NO_COLOR").is_some()
+            std::env::var_os("NO_COLOR").is_none()
         }
     });
 
@@ -77,7 +75,7 @@ async fn main() -> Result<(), Error> {
             output::TRUCK
         );
 
-        match requests::fetch_data(&data).await {
+        match requests::fetch_data(&data) {
             Err(err) => {
                 log::error!("{}", err.to_string().red());
                 process::exit(0);
