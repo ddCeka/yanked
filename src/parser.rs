@@ -14,7 +14,7 @@ pub struct Directory {
 pub fn parse_url(url: &str) -> Result<String, Box<dyn Error>> {
     let parsed_url = match Url::parse(url) {
         Ok(url) => url,
-        Err(err) => return Err(format!("Invalid URL: {}", err.to_string()).into()),
+        Err(err) => return Err(format!("Invalid URL: {}", err).into()),
     };
 
     Ok(parsed_url.path().to_string())
@@ -33,17 +33,17 @@ pub fn parse_path(path: &str, clone_path: Option<String>) -> Result<Directory, B
     let data = Directory {
         username: patterns[1].to_string(),
         repository: patterns[2].to_string(),
-        branch: if patterns.get(4) == None {
+        branch: if patterns.get(4).is_none() {
             "".to_string()
         } else {
             patterns[4].to_string()
         },
-        root: if patterns.last() == None {
+        root: if patterns.last().is_none() {
             patterns[2].to_string()
         } else {
             (*patterns.last().unwrap()).to_string()
         },
-        path: if patterns.get(5) == None {
+        path: if patterns.get(5).is_none() {
             "".to_string()
         } else {
             patterns[5..]

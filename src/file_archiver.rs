@@ -64,7 +64,7 @@ impl ZipArchiver {
                 let mut fh = File::open(entry_path)?;
 
                 fh.read_to_end(&mut file_buf)?;
-                zip.write_all(&*file_buf)?;
+                zip.write_all(&file_buf)?;
                 file_buf.clear();
             } else if !entry_name.is_empty() {
                 // Only if not root! Avoids path spec / warning
@@ -93,7 +93,8 @@ impl ZipArchiver {
             .read(true)
             .write(true)
             .create(true)
-            .open(&path)?;
+            .truncate(false)
+            .open(path)?;
 
         let dir_content = WalkDir::new(&self.m_src_dir).into_iter();
 
@@ -103,7 +104,7 @@ impl ZipArchiver {
             file,
         )?;
 
-        log::info!("[+] Zip archived as {:?}.", &self.m_dest_zip_fname);
+        log::info!("[+] Zip archived as {:?}.", self.m_dest_zip_fname);
 
         Ok(())
     }

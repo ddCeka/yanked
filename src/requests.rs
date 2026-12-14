@@ -70,9 +70,8 @@ async fn build_request(url: &str, client: &Client) -> Result<ApiResponse, Box<dy
 
     match serde_json::from_str(&res) {
         Ok(val) => {
-            match val {
-                ApiResponse::Message(msg_object) => return Err(msg_object.message.into()),
-                _ => (),
+            if let ApiResponse::Message(msg_object) = val {
+                return Err(msg_object.message.into());
             }
             Ok(val)
         }
@@ -88,7 +87,7 @@ async fn download(
     let client = Client::new();
     let path = Path::new("./");
 
-    let response = build_request(&url, &client).await?;
+    let response = build_request(url, &client).await?;
 
     match response {
         ApiResponse::Object(object) => {
@@ -101,14 +100,12 @@ async fn download(
                         tokio::fs::create_dir(path).await?;
                     }
 
-                    write_file(object, &path, &client).await?;
+                    write_file(object, path, &client).await?;
                 }
                 None => {
-                    write_file(object, &path, &client).await?;
+                    write_file(object, path, &client).await?;
                 }
             }
-
-            // write_file(object, &path, &client).await?;
         }
 
         // Check if given URL is directory and create root directory based on that
@@ -116,7 +113,7 @@ async fn download(
         ApiResponse::Array(_) => {
             match clone_path.as_deref() {
                 Some(".") => {
-                    get_dir(&url, &client, &path).await?;
+                    get_dir(url, &client, path).await?;
                 }
                 Some(p) => {
                     let path = Path::new(p);
@@ -125,16 +122,16 @@ async fn download(
                         tokio::fs::create_dir(path).await?;
                     }
 
-                    get_dir(&url, &client, &path).await?;
+                    get_dir(url, &client, path).await?;
                 }
                 None => {
-                    let next_path = path.join(&project_root); // creates root dir
+                    let next_path = path.join(project_root); // creates root dir
                     if !next_path.exists() {
                         tokio::fs::create_dir(&next_path).await?;
                     }
 
                     // recursive directory download starts here
-                    get_dir(&url, &client, &next_path).await?;
+                    get_dir(url, &client, &next_path).await?;
                 }
             }
         }
@@ -151,7 +148,7 @@ async fn get_dir(url: &str, client: &Client, path: &Path) -> Result<(), Box<dyn 
 
     match resp {
         ApiResponse::Object(obj) => {
-            write_file(obj, &path, &client).await?;
+            write_file(obj, path, client).await?;
         }
 
         ApiResponse::Array(arr) => {
@@ -161,9 +158,9 @@ async fn get_dir(url: &str, client: &Client, path: &Path) -> Result<(), Box<dyn 
                     if !next_path.exists() {
                         tokio::fs::create_dir(&next_path).await?;
                     }
-                    get_dir(&obj.url, &client, &next_path).await?;
+                    get_dir(&obj.url, client, &next_path).await?;
                 } else {
-                    write_file(obj, &path, &client).await?;
+                    write_file(obj, path, client).await?;
                 }
             }
         }
@@ -189,17 +186,17 @@ async fn write_file(
                 req = req.header("Authorization", format!("token {token}"));
             }
 
-            let mut res = req.send().await?;
+            let mut res = req.send().await?.error_for_status()?;
 
             let mut outfile = tokio::fs::File::create(&new_path).await?;
             while let Some(chunk) = res.chunk().await? {
-                outfile.write(&chunk).await?;
+                outfile.write_all(&chunk).await?;
             }
 
             log::info!("{}", format!("+ {}", obj.name).green());
 
             Ok(())
         }
-        None => return Err(format!("Could not get the download link!").into()),
+        None => Err("Could not get the download link!".into()),
     }
 }

@@ -33,10 +33,8 @@ async fn main() -> Result<(), Error> {
     const USE_COLOR: Condition = Condition(|| {
         if std::env::var_os("FORCE_COLOR").is_some() {
             true
-        } else if std::env::var_os("NO_COLOR").is_some() {
-            false
         } else {
-            true
+            !std::env::var_os("NO_COLOR").is_some()
         }
     });
 
@@ -98,7 +96,7 @@ async fn main() -> Result<(), Error> {
                 output::PACKAGE
             );
 
-            let dst_zip = format!("{}.zip", &data.root);
+            let dst_zip = format!("{}.zip", data.root);
             let zipper = ZipArchiver::new(&data.root, &dst_zip);
             match zipper.run() {
                 Ok(_) => log::info!(
@@ -119,7 +117,7 @@ async fn main() -> Result<(), Error> {
         format!("[{}/{}]", url_count + 1, url_count + 1)
             .bold()
             .blue(),
-        &url_count,
+        url_count,
         if url_count == 1 { "y" } else { "ies" },
     );
 

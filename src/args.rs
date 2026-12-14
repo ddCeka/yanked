@@ -11,13 +11,14 @@ use clap::{ArgAction, Parser};
 {usage-heading}\n  {usage}
 
 {all-args}{after-help}
-")]
+"
+)]
 pub struct CommandArgs {
     /// URLs for GitHub directories or files to download. You can pass a single URL or multiple comma-delimited URLs
     #[arg(
         value_delimiter = ',',
-        action = ArgAction::Set, 
-        num_args = 1, 
+        action = ArgAction::Set,
+        num_args = 1,
         required = true,
     )]
     pub urls: Vec<String>,
