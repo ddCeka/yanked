@@ -51,7 +51,7 @@ fn main() -> Result<(), Error> {
                 }
             }
             Err(err) => {
-                log::error!("{}", err.to_string().red());
+                log::error!("{} {}", output::CROSS, err.to_string().red());
                 process::exit(1);
             }
         }
@@ -75,16 +75,16 @@ fn main() -> Result<(), Error> {
         let path = match parser::parse_url(url) {
             Ok(path) => path,
             Err(err) => {
-                log::error!("{}", err.to_string().red());
-                process::exit(0);
+                log::error!("{} {}", output::CROSS, err.to_string().red());
+                process::exit(1);
             }
         };
 
         let data = match parser::parse_path(&path, args.path.clone()) {
             Ok(data) => data,
             Err(err) => {
-                log::error!("{}", err.to_string().red());
-                process::exit(0);
+                log::error!("{} {}", output::CROSS, err.to_string().red());
+                process::exit(1);
             }
         };
 
@@ -96,8 +96,8 @@ fn main() -> Result<(), Error> {
 
         match requests::fetch_data(&data) {
             Err(err) => {
-                log::error!("{}", err.to_string().red());
-                process::exit(0);
+                log::error!("{} {}", output::CROSS, err.to_string().red());
+                process::exit(1);
             }
             Ok(_) => log::info!(
                 "{} {} Downloaded successfully.",
@@ -122,9 +122,19 @@ fn main() -> Result<(), Error> {
                     output::SPARKLES
                 ),
                 Err(ZipError::FileNotFound) => {
-                    log::error!("{}", "Failed to zip files".bold().red())
+                    log::error!(
+                        "{} {} {}",
+                        format!("[5/{steps}]").bold().yellow(),
+                        output::CROSS,
+                        "Failed to zip files".bold().red()
+                    )
                 }
-                Err(e) => log::error!("{}", e.to_string().bold().red()),
+                Err(e) => log::error!(
+                    "{} {} {}",
+                    format!("[5/{steps}]").bold().yellow(),
+                    output::CROSS,
+                    e.to_string().bold().red()
+                ),
             }
         }
     }
