@@ -17,5 +17,8 @@ yansi = "1.0"
 zip = { version = "9.9", default-features = false, features = ["deflate"] }
 
 [profile.release]
-strip = true
+opt-level = "z"
 lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
