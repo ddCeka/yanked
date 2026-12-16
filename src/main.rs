@@ -116,11 +116,23 @@ fn main() -> Result<(), Error> {
             let dst_zip = format!("{}.zip", data.root);
             let zipper = ZipArchiver::new(&data.root, &dst_zip);
             match zipper.run() {
-                Ok(_) => log::info!(
-                    "{} {} Zipped successfully.",
-                    format!("[5/{steps}]").bold().yellow(),
-                    output::SPARKLES
-                ),
+                Ok(_) => {
+                    let src = std::path::Path::new(&data.root);
+                    let cleanup = if src.is_dir() {
+                        std::fs::remove_dir_all(src)
+                    } else {
+                        std::fs::remove_file(src)
+                    };
+                    if let Err(e) = cleanup {
+                        log::warn!("Could not remove unarchived '{}': {e}", data.root);
+                    }
+
+                    log::info!(
+                        "{} {} Zipped successfully.",
+                        format!("[5/{steps}]").bold().yellow(),
+                        output::SPARKLES
+                    );
+                }
                 Err(ZipError::FileNotFound) => {
                     log::error!(
                         "{} {} {}",

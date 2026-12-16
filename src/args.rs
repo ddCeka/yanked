@@ -27,6 +27,7 @@ pub struct CommandArgs {
 
     /// Output directory path
     #[arg(
+        conflicts_with = "zipped",
         long_help = "Specify the target output directory (defaults to current working directory)."
     )]
     pub path: Option<String>,
