@@ -35,6 +35,26 @@ pub struct ApiObject {
     download_url: Option<String>,
     #[serde(rename = "type")]
     object_type: String,
+    target: Option<String>,
+    submodule_git_url: Option<String>,
+}
+
+impl ApiObject {
+    fn unsupported_reason(&self) -> String {
+        match self.object_type.as_str() {
+            "symlink" => match &self.target {
+                Some(target) => format!("'{}' is a symlink pointing to '{}'", self.name, target),
+                None => format!("'{}' is a symlink", self.name),
+            },
+            "submodule" => match &self.submodule_git_url {
+                Some(git_url) => {
+                    format!("'{}' is a git submodule pointing to {}", self.name, git_url)
+                }
+                None => format!("'{}' is a git submodule", self.name),
+            },
+            other => format!("'{}' has unsupported type '{}'", self.name, other),
+        }
+    }
 }
 
 fn config_path() -> Option<PathBuf> {
@@ -162,45 +182,80 @@ fn download(
     token: Option<&str>,
 ) -> Result<(), Box<dyn Error>> {
     let agent = create_agent();
-    let path = Path::new("./");
+    let base_path = Path::new("./");
 
     let response = build_request(url, &agent, token)?;
 
     match response {
-        ApiResponse::Object(object) => match clone_path {
-            Some(p) => {
-                let path = Path::new(p);
-                if !path.exists() {
-                    fs::create_dir_all(path)?;
-                }
-                write_file(&object, path, &agent, token)?;
+        ApiResponse::Object(object) => {
+            if object.object_type != "file" {
+                return Err(object.unsupported_reason().into());
             }
-            None => {
-                write_file(&object, path, &agent, token)?;
-            }
-        },
 
-        ApiResponse::Array(_) => match clone_path.as_deref() {
-            Some(".") => {
-                get_dir(url, &agent, path, token)?;
-            }
-            Some(p) => {
-                let path = Path::new(p);
-                if !path.exists() {
-                    fs::create_dir_all(path)?;
+            match clone_path {
+                Some(p) => {
+                    let target_dir = Path::new(p);
+                    if !target_dir.exists() {
+                        fs::create_dir_all(target_dir)?;
+                    }
+                    write_file(&object, target_dir, &agent, token)?;
                 }
-                get_dir(url, &agent, path, token)?;
+                None => {
+                    write_file(&object, base_path, &agent, token)?;
+                }
             }
-            None => {
-                let next_path = path.join(project_root);
+        }
+
+        ApiResponse::Array(entries) => {
+            let target_dir = match clone_path.as_deref() {
+                Some(".") => base_path.to_path_buf(),
+                Some(p) => {
+                    let dir = PathBuf::from(p);
+                    if !dir.exists() {
+                        fs::create_dir_all(&dir)?;
+                    }
+                    dir
+                }
+                None => {
+                    let dir = base_path.join(project_root);
+                    if !dir.exists() {
+                        fs::create_dir_all(&dir)?;
+                    }
+                    dir
+                }
+            };
+
+            process_entries(entries, &agent, &target_dir, token)?;
+        }
+
+        ApiResponse::Message(_) => (),
+    }
+
+    Ok(())
+}
+
+fn process_entries(
+    entries: ApiData,
+    agent: &Agent,
+    path: &Path,
+    token: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
+    for obj in entries {
+        match obj.object_type.as_str() {
+            "dir" => {
+                let next_path = path.join(&obj.name);
                 if !next_path.exists() {
                     fs::create_dir_all(&next_path)?;
                 }
-                get_dir(url, &agent, &next_path, token)?;
+                get_dir(&obj.url, agent, &next_path, token)?;
             }
-        },
-
-        ApiResponse::Message(_) => (),
+            "file" => {
+                write_file(&obj, path, agent, token)?;
+            }
+            _ => {
+                log::warn!("Skipping {}", obj.unsupported_reason());
+            }
+        }
     }
 
     Ok(())
@@ -212,27 +267,15 @@ fn get_dir(
     path: &Path,
     token: Option<&str>,
 ) -> Result<(), Box<dyn Error>> {
-    let resp = build_request(url, agent, token)?;
-
-    match resp {
+    match build_request(url, agent, token)? {
+        ApiResponse::Array(entries) => process_entries(entries, agent, path, token)?,
         ApiResponse::Object(obj) => {
-            write_file(&obj, path, agent, token)?;
-        }
-
-        ApiResponse::Array(arr) => {
-            for obj in arr {
-                if obj.object_type == "dir" {
-                    let next_path = path.join(&obj.name);
-                    if !next_path.exists() {
-                        fs::create_dir_all(&next_path)?;
-                    }
-                    get_dir(&obj.url, agent, &next_path, token)?;
-                } else {
-                    write_file(&obj, path, agent, token)?;
-                }
+            if obj.object_type == "file" {
+                write_file(&obj, path, agent, token)?;
+            } else {
+                log::warn!("Skipping {}", obj.unsupported_reason());
             }
         }
-
         ApiResponse::Message(_) => (),
     }
 
