@@ -1,6 +1,6 @@
 use clap::Parser;
-use std::io::Error;
-use std::process;
+use std::error::Error;
+use std::process::ExitCode;
 use yansi::{Condition, Paint};
 use zip::result::ZipError;
 
@@ -13,7 +13,7 @@ pub mod requests;
 use crate::args::CommandArgs;
 use crate::file_archiver::ZipArchiver;
 
-fn main() -> Result<(), Error> {
+fn main() -> ExitCode {
     let args = CommandArgs::parse();
 
     env_logger::Builder::from_default_env()
@@ -38,22 +38,25 @@ fn main() -> Result<(), Error> {
 
     yansi::whenever(Condition::cached((USE_COLOR)()));
 
+    match run(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            log::error!("{} {}", output::CROSS, err.to_string().red());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(args: &CommandArgs) -> Result<(), Box<dyn Error>> {
     if let Some(token) = &args.set_token {
-        match requests::save_token(token) {
-            Ok(path) => {
-                log::info!(
-                    "{} Saved GitHub token to {}",
-                    output::SPARKLES,
-                    path.display().to_string().green()
-                );
-                if args.urls.is_empty() {
-                    return Ok(());
-                }
-            }
-            Err(err) => {
-                log::error!("{} {}", output::CROSS, err.to_string().red());
-                process::exit(1);
-            }
+        let path = requests::save_token(token)?;
+        log::info!(
+            "{} Saved GitHub token to {}",
+            output::SPARKLES,
+            path.display().to_string().green()
+        );
+        if args.urls.is_empty() {
+            return Ok(());
         }
     }
 
@@ -72,21 +75,8 @@ fn main() -> Result<(), Error> {
             output::LOOKING_GLASS
         );
 
-        let path = match parser::parse_url(url) {
-            Ok(path) => path,
-            Err(err) => {
-                log::error!("{} {}", output::CROSS, err.to_string().red());
-                process::exit(1);
-            }
-        };
-
-        let data = match parser::parse_path(&path, args.path.clone()) {
-            Ok(data) => data,
-            Err(err) => {
-                log::error!("{} {}", output::CROSS, err.to_string().red());
-                process::exit(1);
-            }
-        };
+        let path = parser::parse_url(url)?;
+        let data = parser::parse_path(&path, args.path.clone())?;
 
         log::info!(
             "{} {} Downloading...",
@@ -94,17 +84,12 @@ fn main() -> Result<(), Error> {
             output::TRUCK
         );
 
-        match requests::fetch_data(&data) {
-            Err(err) => {
-                log::error!("{} {}", output::CROSS, err.to_string().red());
-                process::exit(1);
-            }
-            Ok(_) => log::info!(
-                "{} {} Downloaded successfully.",
-                format!("[3/{steps}]").bold().yellow(),
-                output::SPARKLES
-            ),
-        };
+        requests::fetch_data(&data)?;
+        log::info!(
+            "{} {} Downloaded successfully.",
+            format!("[3/{steps}]").bold().yellow(),
+            output::SPARKLES
+        );
 
         if args.zipped {
             log::info!(
@@ -134,19 +119,11 @@ fn main() -> Result<(), Error> {
                     );
                 }
                 Err(ZipError::FileNotFound) => {
-                    log::error!(
-                        "{} {} {}",
-                        format!("[5/{steps}]").bold().yellow(),
-                        output::CROSS,
-                        "Failed to zip files".bold().red()
-                    )
+                    return Err("Failed to zip files".into());
                 }
-                Err(e) => log::error!(
-                    "{} {} {}",
-                    format!("[5/{steps}]").bold().yellow(),
-                    output::CROSS,
-                    e.to_string().bold().red()
-                ),
+                Err(e) => {
+                    return Err(e.into());
+                }
             }
         }
     }
