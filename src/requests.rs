@@ -8,8 +8,9 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 use ureq::{
-    Agent,
+    Agent, RequestBuilder,
     tls::{TlsConfig, TlsProvider},
+    typestate::WithoutBody,
 };
 use yansi::Paint;
 
@@ -135,6 +136,18 @@ fn validate_entry_name(name: &str) -> Result<(), Box<dyn Error>> {
     }
 }
 
+fn get_with_auth<'a>(
+    agent: &'a Agent,
+    url: &str,
+    token: Option<&str>,
+) -> RequestBuilder<WithoutBody> {
+    let mut req = agent.get(url).header("User-Agent", "yanked-cli");
+    if let Some(t) = token {
+        req = req.header("Authorization", format!("token {t}"));
+    }
+    req
+}
+
 fn resolve_branch_and_path(
     agent: &Agent,
     username: &str,
@@ -148,12 +161,8 @@ fn resolve_branch_and_path(
 
     let branches_url =
         format!("https://api.github.com/repos/{username}/{repository}/branches?per_page=100");
-    let mut req = agent.get(&branches_url).header("User-Agent", "yanked-cli");
-    if let Some(t) = token {
-        req = req.header("Authorization", format!("token {t}"));
-    }
 
-    if let Ok(mut res) = req.call()
+    if let Ok(mut res) = get_with_auth(agent, &branches_url, token).call()
         && let Ok(body) = res.body_mut().read_to_string()
         && let Ok(branches) = serde_json::from_str::<Vec<BranchInfo>>(&body)
     {
@@ -222,13 +231,10 @@ fn build_request(
     agent: &Agent,
     token: Option<&str>,
 ) -> Result<ApiResponse, Box<dyn Error>> {
-    let mut req = agent.get(url).header("User-Agent", "yanked-cli");
-
-    if let Some(t) = token {
-        req = req.header("Authorization", format!("token {t}"));
-    }
-
-    let res = req.call()?.body_mut().read_to_string()?;
+    let res = get_with_auth(agent, url, token)
+        .call()?
+        .body_mut()
+        .read_to_string()?;
 
     match serde_json::from_str(&res) {
         Ok(val) => {
@@ -360,13 +366,7 @@ fn write_file(
             validate_entry_name(&obj.name)?;
             let new_path = root_path.join(&obj.name);
 
-            let mut req = agent.get(download_url);
-
-            if let Some(t) = token {
-                req = req.header("Authorization", format!("token {t}"));
-            }
-
-            let mut res = req.call()?;
+            let mut res = get_with_auth(agent, download_url, token).call()?;
             if !res.status().is_success() {
                 return Err(
                     format!("Failed to download {}: HTTP {}", obj.name, res.status()).into(),
