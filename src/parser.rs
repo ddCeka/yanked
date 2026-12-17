@@ -21,8 +21,9 @@ pub fn parse_url(url: &str) -> Result<String, Box<dyn Error>> {
         .split_once('/')
         .ok_or_else(|| format!("Invalid URL: missing path in '{trimmed}'"))?;
 
-    if host.is_empty() {
-        return Err(format!("Invalid URL: empty host in '{trimmed}'").into());
+    let hostname = host.split(':').next().unwrap_or("");
+    if hostname != "github.com" && hostname != "github.com" {
+        return Err(format!("Invalid URL: expected github.com host, got '{host}'").into());
     }
 
     let clean_path = rest.split(['?', '#']).next().unwrap_or("");
@@ -30,32 +31,27 @@ pub fn parse_url(url: &str) -> Result<String, Box<dyn Error>> {
 }
 
 pub fn parse_path(path: &str, clone_path: Option<String>) -> Result<Directory, Box<dyn Error>> {
-    let mut patterns: Vec<&str> = path.split('/').collect();
-    if patterns.last() == Some(&"") {
-        patterns.pop();
+    let patterns: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+
+    if patterns.len() < 2 {
+        return Err("Error parsing URL: expected github.com<owner>/<repo>".into());
     }
 
-    if patterns.len() < 3 {
-        return Err("Error parsing URL".into());
-    }
+    // patterns[2] is "tree" or "blob" when a ref/subpath is present; patterns[3..] holds "<ref>/<subpath...>"
+    let ref_and_path = if patterns.len() > 3 && (patterns[2] == "tree" || patterns[2] == "blob") {
+        patterns[3..].join("/")
+    } else {
+        String::new()
+    };
 
     let data = Directory {
-        username: patterns[1].to_string(),
-        repository: patterns[2].to_string(),
-        branch: patterns
-            .get(4)
-            .map_or_else(String::new, |b| (*b).to_string()),
+        username: patterns[0].to_string(),
+        repository: patterns[1].to_string(),
+        branch: ref_and_path,
         root: patterns
             .last()
-            .map_or_else(|| patterns[2].to_string(), |r| (*r).to_string()),
-        path: if patterns.get(5).is_none() {
-            String::new()
-        } else {
-            patterns[5..]
-                .iter()
-                .map(|i| format!("/{i}"))
-                .collect::<String>()
-        },
+            .map_or_else(|| patterns[1].to_string(), |r| (*r).to_string()),
+        path: String::new(),
         clone_path,
     };
 
