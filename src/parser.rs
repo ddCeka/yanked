@@ -57,3 +57,53 @@ pub fn parse_path(path: &str, clone_path: Option<String>) -> Result<Directory, B
 
     Ok(data)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_url_accepts_github_and_strips_query_and_fragment() {
+        let parsed =
+            parse_url("  https://github.com/ddCeka/yanked/tree/main/src?tab=readme#top  ").unwrap();
+        assert_eq!(parsed, "/ddCeka/yanked/tree/main/src");
+
+        let www = parse_url("http://www.github.com/ddCeka/yanked").unwrap();
+        assert_eq!(www, "/ddCeka/yanked");
+    }
+
+    #[test]
+    fn parse_url_rejects_invalid_scheme_or_host() {
+        assert!(parse_url("github.com/ddCeka/yanked").is_err());
+        assert!(parse_url("https://gitlab.com/ddCeka/yanked").is_err());
+        assert!(parse_url("https://github.com").is_err());
+    }
+
+    #[test]
+    fn parse_path_handles_root_repo_branch_and_subpath() {
+        let root_repo = parse_path("/ddCeka/yanked/", None).unwrap();
+        assert_eq!(root_repo.username, "ddCeka");
+        assert_eq!(root_repo.repository, "yanked");
+        assert_eq!(root_repo.branch, "");
+        assert_eq!(root_repo.root, "yanked");
+
+        let branch_only = parse_path("/ddCeka/yanked/tree/dev", None).unwrap();
+        assert_eq!(branch_only.branch, "dev");
+        assert_eq!(branch_only.root, "dev");
+
+        let slash_branch = parse_path(
+            "/ddCeka/yanked/tree/feat/new-ui/src/main.rs",
+            Some("out".into()),
+        )
+        .unwrap();
+        assert_eq!(slash_branch.branch, "feat/new-ui/src/main.rs");
+        assert_eq!(slash_branch.root, "main.rs");
+        assert_eq!(slash_branch.clone_path.as_deref(), Some("out"));
+    }
+
+    #[test]
+    fn parse_path_rejects_incomplete_paths() {
+        assert!(parse_path("/ddCeka", None).is_err());
+        assert!(parse_path("/", None).is_err());
+    }
+}

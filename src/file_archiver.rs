@@ -118,3 +118,75 @@ impl ZipArchiver {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use zip::ZipArchive;
+
+    fn unique_temp_dir(prefix: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("yanked_test_{prefix}_{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn zips_single_file_and_reads_contents_back() {
+        let base = unique_temp_dir("single_file");
+        let src_file = base.join("hello.txt");
+        let zip_path = base.join("hello.txt.zip");
+        fs::write(&src_file, b"hello rust").unwrap();
+
+        ZipArchiver::new(&src_file, &zip_path).run().unwrap();
+
+        let mut archive = ZipArchive::new(File::open(&zip_path).unwrap()).unwrap();
+        assert_eq!(archive.len(), 1);
+        let mut entry = archive.by_name("hello.txt").unwrap();
+        let mut content = String::new();
+        entry.read_to_string(&mut content).unwrap();
+        assert_eq!(content, "hello rust");
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn zips_nested_directory_structure() {
+        let base = unique_temp_dir("nested_dir");
+        let src_dir = base.join("sample");
+        let nested = src_dir.join("sub");
+        let zip_path = base.join("sample.zip");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(src_dir.join("root.txt"), b"root").unwrap();
+        fs::write(nested.join("leaf.txt"), b"leaf").unwrap();
+
+        ZipArchiver::new(&src_dir, &zip_path).run().unwrap();
+
+        let archive = ZipArchive::new(File::open(&zip_path).unwrap()).unwrap();
+        let mut names: Vec<String> = archive
+            .file_names()
+            .map(|res| res.unwrap().into_owned())
+            .collect();
+        names.sort();
+        assert!(names.contains(&"root.txt".to_string()));
+        assert!(names.contains(&"sub/leaf.txt".to_string()));
+
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn returns_not_found_for_missing_source() {
+        let base = unique_temp_dir("missing");
+        let missing = base.join("does_not_exist");
+        let zip_path = base.join("out.zip");
+
+        let err = ZipArchiver::new(&missing, &zip_path).run().unwrap_err();
+        assert!(matches!(err, ZipError::FileNotFound));
+
+        let _ = fs::remove_dir_all(base);
+    }
+}
