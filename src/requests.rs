@@ -92,7 +92,7 @@ pub fn save_token(token: &str) -> Result<PathBuf, Box<dyn Error>> {
         return Err("Token cannot be empty".into());
     }
 
-    let path = config_path().ok_or("Could not determine config directory ($HOME not set)")?;
+    let path = config_path().ok_or("Could not determine config directory")?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
