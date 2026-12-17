@@ -4,15 +4,19 @@ A CLI tool to download specific GitHub directories or files.
 
 ## Installation
 
+### Prebuilt binaries
+
+Download the latest archive for Linux, macOS, or Windows from the [GitHub Releases](https://github.com/ddCeka/yanked/releases) page.
+
 ### From source
 
-**Prerequisites:** Requires **Rust 1.85.0 or newer** (Rust 2024 edition).
+**Prerequisites:** Requires **Rust 1.88.0 or newer** (Rust 2024 edition).
 
-**Termux (Android) support:** `yanked` links against system OpenSSL via `native-tls`:
-
-```bash
-pkg install rust openssl pkg-config
-```
+* Linux (`x86_64` / `aarch64`): OpenSSL is vendored automatically when building from source, only a C compiler (`gcc`/`clang`), `make`, and `perl` are required.
+* Termux (Android): Requires `perl` and `make` (or `clang`) to compile vendored OpenSSL:
+  ```bash
+  pkg install rust perl make clang
+  ```
 
 1. Clone the repository:
    ```bash
@@ -39,9 +43,9 @@ Arguments:
   [PATH]  Output directory path
 
 Options:
-  -z, --zip                Zip downloaded directories or files
-  -q, --quiet              Disable verbose logging
-      --set-token <TOKEN>  Save GitHub token to config.toml
+  -z, --zip                Zip downloaded items
+  -q, --quiet              Suppress progress logs
+      --set-token <TOKEN>  Save GitHub token
   -h, --help               Print help (see more with '--help')
   -V, --version            Print version
 ```
@@ -54,7 +58,7 @@ Providing a GitHub personal access token raises API rate limits and grants acces
   ```bash
   yanked --set-token ghp_yourtokenhere
   ```
-  This saves your token to `~/.config/yanked/config.toml` (with `0600` permissions on Unix/Termux).
+  Saves your token to `$XDG_CONFIG_HOME/yanked/config.toml` or `~/.config/yanked/config.toml` on Unix/macOS (with `0600` permissions), and `%APPDATA%\yanked\config.toml` on Windows.
 * **Environment variable override:**
   Setting `GITHUB_TOKEN` overrides the saved config file for a single run:
   ```bash
@@ -77,7 +81,7 @@ $ yanked https://github.com/ddCeka/yanked/tree/master/src
 + parser.rs
 + requests.rs
 [3/3] ✨ Downloaded successfully.
-[2/2] Downloaded 1 directory.
+[2/2] Downloaded 1 item.
 ```
 
 ### Download a single file
@@ -89,7 +93,7 @@ $ yanked https://github.com/ddCeka/yanked/blob/master/README.md
 [2/3] 🚚 Downloading...
 + README.md
 [3/3] ✨ Downloaded successfully.
-[2/2] Downloaded 1 directory.
+[2/2] Downloaded 1 item.
 ```
 
 ### Download and zip
@@ -102,10 +106,16 @@ $ yanked --zip https://github.com/ddCeka/yanked/blob/master/README.md
 + README.md
 [3/5] ✨ Downloaded successfully.
 [4/5] 📦 Zipping...
-[+] Adding file "./README.md" as "README.md"...
+[+] Adding file "README.md" as "README.md"...
 [+] Zip archived as "README.md.zip".
 [5/5] ✨ Zipped successfully.
-[2/2] Downloaded 1 directory.
+[2/2] Downloaded 1 item.
+```
+
+### Download from a branch with slashes
+
+```console
+$ yanked https://github.com/ddCeka/yanked/tree/feat/new-ui/src
 ```
 
 ### Download to a custom output directory
