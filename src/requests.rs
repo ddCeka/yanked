@@ -5,7 +5,7 @@ use std::{
     error::Error,
     fs::{self, File},
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 use ureq::{
     Agent,
@@ -37,6 +37,11 @@ pub struct ApiObject {
     object_type: String,
     target: Option<String>,
     submodule_git_url: Option<String>,
+}
+
+#[derive(Deserialize, Debug)]
+struct BranchInfo {
+    name: String,
 }
 
 impl ApiObject {
@@ -122,21 +127,91 @@ fn resolve_token() -> Option<String> {
     None
 }
 
+fn validate_entry_name(name: &str) -> Result<(), Box<dyn Error>> {
+    let mut components = Path::new(name).components();
+    match (components.next(), components.next()) {
+        (Some(Component::Normal(_)), None) => Ok(()),
+        _ => Err(format!("Unsafe entry name in API response: '{name}'").into()),
+    }
+}
+
+fn resolve_branch_and_path(
+    agent: &Agent,
+    username: &str,
+    repository: &str,
+    ref_and_path: &str,
+    token: Option<&str>,
+) -> (String, String) {
+    if ref_and_path.is_empty() {
+        return (String::new(), String::new());
+    }
+
+    let branches_url = format!("https://github.com/{username}/{repository}/branches?per_page=100");
+    let mut req = agent.get(&branches_url).header("User-Agent", "yanked-cli");
+    if let Some(t) = token {
+        req = req.header("Authorization", format!("token {t}"));
+    }
+
+    if let Ok(mut res) = req.call()
+        && let Ok(body) = res.body_mut().read_to_string()
+        && let Ok(branches) = serde_json::from_str::<Vec<BranchInfo>>(&body)
+    {
+        let mut best_match: Option<&str> = None;
+        for b in &branches {
+            let exact = ref_and_path == b.name;
+            let prefix = ref_and_path
+                .strip_prefix(&b.name)
+                .is_some_and(|rest| rest.starts_with('/'));
+            if (exact || prefix) && best_match.is_none_or(|prev| b.name.len() > prev.len()) {
+                best_match = Some(&b.name);
+            }
+        }
+        if let Some(branch) = best_match {
+            let subpath = ref_and_path.strip_prefix(branch).unwrap_or("");
+            return (branch.to_string(), subpath.to_string());
+        }
+    }
+
+    match ref_and_path.split_once('/') {
+        Some((branch, rest)) => (branch.to_string(), format!("/{rest}")),
+        None => (ref_and_path.to_string(), String::new()),
+    }
+}
+
 pub fn fetch_data(data: &Directory) -> Result<(), Box<dyn Error>> {
-    let url = if data.path.is_empty() {
+    let agent = create_agent();
+    let token = resolve_token();
+    let (branch, subpath) = resolve_branch_and_path(
+        &agent,
+        &data.username,
+        &data.repository,
+        &data.branch,
+        token.as_deref(),
+    );
+
+    let mut url = format!(
+        "https://api.github.com/repos/{}/{}/contents{}",
+        data.username, data.repository, subpath
+    );
+    if !branch.is_empty() {
+        format!("{url}?ref={branch}")
+    } else {
+        url
+    };
+
+    let url = if branch.is_empty() {
         format!(
-            "https://api.github.com/repos/{}/{}/contents/",
-            data.username, data.repository
+            "https://api.github.com/repos/{}/{}/contents{}",
+            data.username, data.repository, subpath
         )
     } else {
         format!(
             "https://api.github.com/repos/{}/{}/contents{}?ref={}",
-            data.username, data.repository, data.path, data.branch
+            data.username, data.repository, subpath, branch
         )
     };
 
-    let token = resolve_token();
-    download(&url, &data.root, &data.clone_path, token.as_deref())
+    download(&url, &agent, &data.root, &data.clone_path, token.as_deref())
 }
 
 fn create_agent() -> Agent {
@@ -177,11 +252,11 @@ fn build_request(
 
 fn download(
     url: &str,
+    agent: &Agent,
     project_root: &str,
     clone_path: &Option<String>,
     token: Option<&str>,
 ) -> Result<(), Box<dyn Error>> {
-    let agent = create_agent();
     let base_path = Path::new("./");
 
     let response = build_request(url, &agent, token)?;
@@ -198,10 +273,10 @@ fn download(
                     if !target_dir.exists() {
                         fs::create_dir_all(target_dir)?;
                     }
-                    write_file(&object, target_dir, &agent, token)?;
+                    write_file(&object, target_dir, agent, token)?;
                 }
                 None => {
-                    write_file(&object, base_path, &agent, token)?;
+                    write_file(&object, base_path, agent, token)?;
                 }
             }
         }
@@ -225,7 +300,7 @@ fn download(
                 }
             };
 
-            process_entries(entries, &agent, &target_dir, token)?;
+            process_entries(entries, agent, &target_dir, token)?;
         }
 
         ApiResponse::Message(_) => (),
@@ -241,6 +316,7 @@ fn process_entries(
     token: Option<&str>,
 ) -> Result<(), Box<dyn Error>> {
     for obj in entries {
+        validate_entry_name(&obj.name)?;
         match obj.object_type.as_str() {
             "dir" => {
                 let next_path = path.join(&obj.name);
@@ -290,6 +366,7 @@ fn write_file(
 ) -> Result<(), Box<dyn Error>> {
     match &obj.download_url {
         Some(download_url) => {
+            validate_entry_name(&obj.name)?;
             let new_path = root_path.join(&obj.name);
 
             let mut req = agent.get(download_url);
