@@ -145,11 +145,7 @@ fn validate_entry_name(name: &str) -> Result<(), Box<dyn Error>> {
     }
 }
 
-fn get_with_auth<'a>(
-    agent: &'a Agent,
-    url: &str,
-    token: Option<&str>,
-) -> RequestBuilder<WithoutBody> {
+fn get_with_auth(agent: &Agent, url: &str, token: Option<&str>) -> RequestBuilder<WithoutBody> {
     let mut req = agent.get(url).header("User-Agent", "yanked-cli");
     if let Some(t) = token {
         req = req.header("Authorization", format!("token {t}"));
