@@ -1,12 +1,23 @@
-name: Build
+name: CI & Release
 
-on: [push, pull_request]
+on:
+  push:
+    branches:
+      - "master"
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build:
+  lint:
+    name: Format & Clippy
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -17,14 +28,89 @@ jobs:
         with:
           components: clippy, rustfmt
 
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
       - name: Lint
         run: cargo clippy --all-targets -- -D warnings
 
-      - name: Test
+  build:
+    name: Build & Test (${{ matrix.asset }})
+    needs: lint
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: yanked-linux-x86_64
+            ext: tar.gz
+
+          - os: windows-latest
+            asset: yanked-windows-x86_64
+            ext: zip
+
+          - os: macos-latest
+            asset: yanked-macos-aarch64
+            ext: tar.gz
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.asset }}
+
+      - name: Run tests
         run: cargo test --locked
 
-      - name: Build
-        run: cargo build
+      - name: Build (Debug)
+        if: "!startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch'"
+        run: cargo build --locked
+
+      - name: Build & Package (Release)
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+        run: cargo build --release --locked
+
+      - name: Package (Unix)
+        if: (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') && matrix.ext == 'tar.gz'
+        shell: bash
+        run: tar -czf "${{ matrix.asset }}.tar.gz" -C target/release yanked
+
+      - name: Package (Windows)
+        if: (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') && matrix.ext == 'zip'
+        shell: pwsh
+        run: Compress-Archive -Path target/release/yanked.exe -DestinationPath "${{ matrix.asset }}.zip"
+
+      - name: Upload artifact
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}.${{ matrix.ext }}
+
+  release:
+    name: Publish Release
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true
