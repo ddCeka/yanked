@@ -1,27 +1,24 @@
 use std::{
-    cell::Cell,
     fs::{self, File},
-    io::{Read, Seek, Write},
+    io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
 };
-use zip::{result::ZipError, write::SimpleFileOptions};
+use zip::{ZipWriter, result::ZipError, write::SimpleFileOptions};
 
 #[derive(Debug)]
 pub struct ZipArchiver {
-    m_src_dir: String,
-    m_dest_zip_fname: String,
-    m_dst_zip_exists: Cell<bool>,
-    m_compress_method: zip::CompressionMethod,
+    src_dir: PathBuf,
+    dest_zip_fname: PathBuf,
+    compress_method: zip::CompressionMethod,
 }
 
 impl ZipArchiver {
     #[must_use]
-    pub fn new(src_dir: &str, dest_zip_fname: &str) -> Self {
+    pub fn new(src_dir: impl AsRef<Path>, dest_zip_fname: impl AsRef<Path>) -> Self {
         Self {
-            m_src_dir: src_dir.to_string(),
-            m_dest_zip_fname: dest_zip_fname.to_string(),
-            m_dst_zip_exists: Cell::new(false),
-            m_compress_method: zip::CompressionMethod::Deflated,
+            src_dir: src_dir.as_ref().to_path_buf(),
+            dest_zip_fname: dest_zip_fname.as_ref().to_path_buf(),
+            compress_method: zip::CompressionMethod::Deflated,
         }
     }
 
@@ -37,29 +34,30 @@ impl ZipArchiver {
         Ok(())
     }
 
-    fn zip_dir<T>(
+    fn open_writer<T: Write + Seek + Read>(
+        &self,
+        writer: T,
+        append: bool,
+    ) -> zip::result::ZipResult<ZipWriter<T>> {
+        if append {
+            ZipWriter::new_append(writer)
+        } else {
+            Ok(ZipWriter::new(writer))
+        }
+    }
+
+    fn zip_dir<T: Write + Seek + Read>(
         &self,
         dir_entries: &[PathBuf],
-        prefix: &str,
-        writer: T,
-    ) -> zip::result::ZipResult<()>
-    where
-        T: Write + Seek + Read,
-    {
-        let mut zip = if self.m_dst_zip_exists.get() {
-            zip::ZipWriter::new_append(writer)?
-        } else {
-            zip::ZipWriter::new(writer)
-        };
-
+        zip: &mut ZipWriter<T>,
+    ) -> zip::result::ZipResult<()> {
         let options = SimpleFileOptions::default()
-            .compression_method(self.m_compress_method)
+            .compression_method(self.compress_method)
             .unix_permissions(0o755);
 
-        let mut file_buf = Vec::new();
         for entry_path in dir_entries {
             let rel_path = entry_path
-                .strip_prefix(Path::new(prefix))
+                .strip_prefix(&self.src_dir)
                 .map_err(|_| ZipError::FileNotFound)?;
             let entry_name = rel_path
                 .to_str()
@@ -69,63 +67,53 @@ impl ZipArchiver {
                 log::info!("[+] Adding file {:?} as {:?}...", entry_path, entry_name);
                 zip.start_file(entry_name, options)?;
                 let mut fh = File::open(entry_path)?;
-
-                fh.read_to_end(&mut file_buf)?;
-                zip.write_all(&file_buf)?;
-                file_buf.clear();
+                io::copy(&mut fh, zip)?;
             } else if !entry_name.is_empty() {
                 log::info!("[+] Adding dir {:?} as {:?}...", entry_path, entry_name);
                 zip.add_directory(entry_name, options)?;
             }
         }
 
-        zip.finish()?;
         Ok(())
     }
 
     pub fn run(&self) -> zip::result::ZipResult<()> {
-        let src_path = Path::new(&self.m_src_dir);
-        if !src_path.exists() {
+        if !self.src_dir.exists() {
             return Err(ZipError::FileNotFound);
         }
 
-        let path = Path::new(&self.m_dest_zip_fname);
-        if path.exists() {
-            self.m_dst_zip_exists.set(true);
-        }
+        let dst_exists = self.dest_zip_fname.exists();
 
         let file = File::options()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(path)?;
+            .open(&self.dest_zip_fname)?;
 
-        if src_path.is_file() {
-            let file_name = src_path
+        let mut zip = self.open_writer(file, dst_exists)?;
+
+        if self.src_dir.is_file() {
+            let file_name = self
+                .src_dir
                 .file_name()
                 .and_then(|n| n.to_str())
                 .ok_or(ZipError::FileNotFound)?;
-            let mut zip = if self.m_dst_zip_exists.get() {
-                zip::ZipWriter::new_append(file)?
-            } else {
-                zip::ZipWriter::new(file)
-            };
             let options = SimpleFileOptions::default()
-                .compression_method(self.m_compress_method)
+                .compression_method(self.compress_method)
                 .unix_permissions(0o755);
-            log::info!("[+] Adding file {:?} as {:?}...", src_path, file_name);
+            log::info!("[+] Adding file {:?} as {:?}...", self.src_dir, file_name);
             zip.start_file(file_name, options)?;
-            let mut fh = File::open(src_path)?;
-            std::io::copy(&mut fh, &mut zip)?;
-            zip.finish()?;
+            let mut fh = File::open(&self.src_dir)?;
+            io::copy(&mut fh, &mut zip)?;
         } else {
             let mut entries = Vec::new();
-            Self::collect_entries(src_path, &mut entries)?;
-            self.zip_dir(&entries, &self.m_src_dir, file)?;
+            Self::collect_entries(&self.src_dir, &mut entries)?;
+            self.zip_dir(&entries, &mut zip)?;
         }
 
-        log::info!("[+] Zip archived as {:?}.", self.m_dest_zip_fname);
+        zip.finish()?;
+        log::info!("[+] Zip archived as {:?}.", self.dest_zip_fname);
 
         Ok(())
     }
