@@ -146,7 +146,8 @@ fn resolve_branch_and_path(
         return (String::new(), String::new());
     }
 
-    let branches_url = format!("https://github.com/{username}/{repository}/branches?per_page=100");
+    let branches_url =
+        format!("https://api.github.com/repos/{username}/{repository}/branches?per_page=100");
     let mut req = agent.get(&branches_url).header("User-Agent", "yanked-cli");
     if let Some(t) = token {
         req = req.header("Authorization", format!("token {t}"));
@@ -188,16 +189,6 @@ pub fn fetch_data(data: &Directory) -> Result<(), Box<dyn Error>> {
         &data.branch,
         token.as_deref(),
     );
-
-    let mut url = format!(
-        "https://api.github.com/repos/{}/{}/contents{}",
-        data.username, data.repository, subpath
-    );
-    if !branch.is_empty() {
-        format!("{url}?ref={branch}")
-    } else {
-        url
-    };
 
     let url = if branch.is_empty() {
         format!(
@@ -259,7 +250,7 @@ fn download(
 ) -> Result<(), Box<dyn Error>> {
     let base_path = Path::new("./");
 
-    let response = build_request(url, &agent, token)?;
+    let response = build_request(url, agent, token)?;
 
     match response {
         ApiResponse::Object(object) => {

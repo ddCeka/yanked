@@ -58,11 +58,12 @@ impl ZipArchiver {
 
         let mut file_buf = Vec::new();
         for entry_path in dir_entries {
-            let entry_name = entry_path
+            let rel_path = entry_path
                 .strip_prefix(Path::new(prefix))
-                .unwrap()
+                .map_err(|_| ZipError::FileNotFound)?;
+            let entry_name = rel_path
                 .to_str()
-                .unwrap();
+                .ok_or(ZipError::UnsupportedArchive("Non-UTF-8 path"))?;
 
             if entry_path.is_file() {
                 log::info!("[+] Adding file {:?} as {:?}...", entry_path, entry_name);
@@ -101,17 +102,23 @@ impl ZipArchiver {
             .open(path)?;
 
         if src_path.is_file() {
-            let parent = src_path
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .and_then(|p| p.to_str())
-                .unwrap_or(".");
-            let target = if parent == "." {
-                Path::new(".").join(src_path)
+            let file_name = src_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or(ZipError::FileNotFound)?;
+            let mut zip = if self.m_dst_zip_exists.get() {
+                zip::ZipWriter::new_append(file)?
             } else {
-                src_path.to_path_buf()
+                zip::ZipWriter::new(file)
             };
-            self.zip_dir(&[target], parent, file)?;
+            let options = SimpleFileOptions::default()
+                .compression_method(self.m_compress_method)
+                .unix_permissions(0o755);
+            log::info!("[+] Adding file {:?} as {:?}...", src_path, file_name);
+            zip.start_file(file_name, options)?;
+            let mut fh = File::open(src_path)?;
+            std::io::copy(&mut fh, &mut zip)?;
+            zip.finish()?;
         } else {
             let mut entries = Vec::new();
             Self::collect_entries(src_path, &mut entries)?;

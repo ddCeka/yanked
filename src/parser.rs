@@ -22,7 +22,7 @@ pub fn parse_url(url: &str) -> Result<String, Box<dyn Error>> {
         .ok_or_else(|| format!("Invalid URL: missing path in '{trimmed}'"))?;
 
     let hostname = host.split(':').next().unwrap_or("");
-    if hostname != "github.com" && hostname != "github.com" {
+    if hostname != "github.com" && hostname != "www.github.com" {
         return Err(format!("Invalid URL: expected github.com host, got '{host}'").into());
     }
 
@@ -34,7 +34,7 @@ pub fn parse_path(path: &str, clone_path: Option<String>) -> Result<Directory, B
     let patterns: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
 
     if patterns.len() < 2 {
-        return Err("Error parsing URL: expected github.com<owner>/<repo>".into());
+        return Err("Error parsing URL: expected github.com/<owner>/<repo>".into());
     }
 
     // patterns[2] is "tree" or "blob" when a ref/subpath is present; patterns[3..] holds "<ref>/<subpath...>"
