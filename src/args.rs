@@ -5,6 +5,7 @@ use clap::{ArgAction, Parser};
     author,
     version,
     about = "Download GitHub directories/files",
+    max_term_width = 80,
     help_template = "\
 {before-help}{name} {version}
 
@@ -32,7 +33,7 @@ pub struct CommandArgs {
     )]
     pub path: Option<String>,
 
-    /// Zip downloaded directories or files
+    /// Zip downloaded items
     #[arg(
         short,
         long = "zip",
@@ -40,7 +41,7 @@ pub struct CommandArgs {
     )]
     pub zipped: bool,
 
-    /// Disable verbose logging
+    /// Suppress progress logs
     #[arg(
         short,
         long,
@@ -48,11 +49,22 @@ pub struct CommandArgs {
     )]
     pub quiet: bool,
 
-    /// Save GitHub token to config.toml
+    /// Save GitHub token
     #[arg(
         long,
         value_name = "TOKEN",
         long_help = "Save a GitHub personal access token to ~/.config/yanked/config.toml for higher rate limits and private repos."
     )]
     pub set_token: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn verify_cli_config() {
+        CommandArgs::command().debug_assert();
+    }
 }
