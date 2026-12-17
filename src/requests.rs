@@ -69,12 +69,21 @@ fn config_path() -> Option<PathBuf> {
     {
         return Some(PathBuf::from(xdg).join("yanked").join("config.toml"));
     }
-    env::var("HOME").ok().filter(|h| !h.is_empty()).map(|home| {
-        PathBuf::from(home)
-            .join(".config")
-            .join("yanked")
-            .join("config.toml")
-    })
+    if let Ok(home) = env::var("HOME")
+        && !home.is_empty()
+    {
+        return Some(
+            PathBuf::from(home)
+                .join(".config")
+                .join("yanked")
+                .join("config.toml"),
+        );
+    }
+    env::var("APPDATA")
+        .or_else(|_| env::var("USERPROFILE").map(|p| format!("{p}\\.config")))
+        .ok()
+        .filter(|p| !p.is_empty())
+        .map(|base| PathBuf::from(base).join("yanked").join("config.toml"))
 }
 
 pub fn save_token(token: &str) -> Result<PathBuf, Box<dyn Error>> {
@@ -300,7 +309,7 @@ fn download(
             process_entries(entries, agent, &target_dir, token)?;
         }
 
-        ApiResponse::Message(_) => (),
+        ApiResponse::Message(_) => unreachable!("build_request converts Message into Err"),
     }
 
     Ok(())
@@ -349,7 +358,7 @@ fn get_dir(
                 log::warn!("Skipping {}", obj.unsupported_reason());
             }
         }
-        ApiResponse::Message(_) => (),
+        ApiResponse::Message(_) => unreachable!("build_request converts Message into Err"),
     }
 
     Ok(())

@@ -129,12 +129,12 @@ fn run(args: &CommandArgs) -> Result<(), Box<dyn Error>> {
     }
 
     log::info!(
-        "{} Downloaded {:?} director{}.",
+        "{} Downloaded {} item{}.",
         format!("[{}/{}]", url_count + 1, url_count + 1)
             .bold()
             .blue(),
         url_count,
-        if url_count == 1 { "y" } else { "ies" },
+        if url_count == 1 { "" } else { "s" },
     );
 
     Ok(())
