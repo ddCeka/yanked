@@ -69,6 +69,8 @@ fn config_path() -> Option<PathBuf> {
     {
         return Some(PathBuf::from(xdg).join("yanked").join("config.toml"));
     }
+
+    #[cfg(not(windows))]
     if let Ok(home) = env::var("HOME")
         && !home.is_empty()
     {
@@ -79,6 +81,7 @@ fn config_path() -> Option<PathBuf> {
                 .join("config.toml"),
         );
     }
+
     env::var("APPDATA")
         .or_else(|_| env::var("USERPROFILE").map(|p| format!("{p}\\.config")))
         .ok()
@@ -379,7 +382,8 @@ fn write_file(
             }
 
             let mut reader = res.body_mut().as_reader();
-            let mut outfile = File::create(&new_path)?;
+            let mut outfile = File::create(&new_path)
+                .map_err(|e| format!("Failed to create '{}': {e}", new_path.display()))?;
             io::copy(&mut reader, &mut outfile)?;
 
             log::info!("{}", format!("+ {}", obj.name).green());
