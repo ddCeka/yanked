@@ -61,16 +61,17 @@ impl ZipArchiver {
                 .map_err(|_| ZipError::FileNotFound)?;
             let entry_name = rel_path
                 .to_str()
-                .ok_or(ZipError::UnsupportedArchive("Non-UTF-8 path"))?;
+                .ok_or(ZipError::UnsupportedArchive("Non-UTF-8 path"))?
+                .replace('\\', "/");
 
             if entry_path.is_file() {
                 log::info!("[+] Adding file {:?} as {:?}...", entry_path, entry_name);
-                zip.start_file(entry_name, options)?;
+                zip.start_file(&entry_name, options)?;
                 let mut fh = File::open(entry_path)?;
                 io::copy(&mut fh, zip)?;
             } else if !entry_name.is_empty() {
                 log::info!("[+] Adding dir {:?} as {:?}...", entry_path, entry_name);
-                zip.add_directory(entry_name, options)?;
+                zip.add_directory(&entry_name, options)?;
             }
         }
 
