@@ -4,7 +4,7 @@ version = "0.2.0"
 edition = "2024"
 authors = ["ddCeka"]
 license = "MIT"
-description = "A cli tool to download specific GitHub directories or files"
+description = "A cli tool to download specific GitHub directory or file(s)"
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
@@ -15,6 +15,9 @@ serde_json = "1.0"
 ureq = { version = "~3.4.0", default-features = false, features = ["native-tls"] }
 yansi = "1.0"
 zip = { version = "9.9", default-features = false, features = ["deflate"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+openssl = { version = "0.10", features = ["vendored"] }
 
 [profile.release]
 opt-level = "z"
